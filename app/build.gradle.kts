@@ -105,13 +105,22 @@ abstract class RenameApkTask : DefaultTask() {
 
 /** 给单个 variant 注册改名任务。`variant` 取 `debug` / `release`。 */
 fun registerRenameApkTask(variant: String): TaskProvider<RenameApkTask> {
+    val capitalized = variant.replaceFirstChar { it.uppercaseChar() }
     val renamedFileName = "Scabbard-${android.defaultConfig.versionName ?: "unknown"}.apk"
-    return tasks.register<RenameApkTask>(
-        "rename${variant.replaceFirstChar { it.uppercaseChar() }}Apk",
-    ) {
+    return tasks.register<RenameApkTask>("rename${capitalized}Apk") {
         val apkDir = layout.buildDirectory.dir("outputs/apk/$variant")
         sourceApk.set(apkDir.map { it.file("app-$variant.apk") })
         renamedApk.set(apkDir.map { it.file(renamedFileName) })
+
+        // 与产物任务显式建立依赖：finalizedBy 只保证 assemble* 跑完后触发本任务，
+        // 并不保证 package* 一定产出过文件。单独运行本任务（IDE 里点任务、或上次
+        // 产物被清掉）时，没有这条依赖就会在输入验证阶段直接失败。
+        dependsOn(tasks.named("package$capitalized"))
+
+        // 源 APK 确实不存在时（如 package* 被 -x 排除）跳过而不是让构建失败 ——
+        // 此时没有可复制的内容，报错只会挡住真正要执行的其它任务。
+        // onlyIf 在输入验证之前求值，所以能挡住上面那个 "Input file does not exist"。
+        onlyIf { sourceApk.get().asFile.exists() }
     }
 }
 
