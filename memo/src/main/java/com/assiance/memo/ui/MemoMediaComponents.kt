@@ -35,10 +35,12 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +57,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -390,18 +394,39 @@ fun MemoMediaCaptureFab(
         }
     }
 
-    // 用 Surface 而不是 M3 的 FloatingActionButton，因为后者不支持长按
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        shadowElevation = 6.dp,
-        modifier = modifier
-            .size(56.dp)
-            .combinedClickable(onClick = { onShortClick() }, onLongClick = { onLongClick() }),
+    // 提示放在 FAB 上方：录音模式靠长按切换，不写出来基本发现不了。
+    // 文案随状态变化，用户不用记住“现在长按会切到哪一边”。
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = description)
+        Text(
+            text = when {
+                recorder.isRecording -> "点按停止录音"
+                recorder.isRecordingMode -> "点按开始录音"
+                else -> "长按切换录音"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        // 用 Surface 而不是 M3 的 FloatingActionButton，因为后者不支持长按
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .size(56.dp)
+                .combinedClickable(
+                    onClick = { onShortClick() },
+                    onLongClick = { onLongClick() },
+                ),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = description)
+            }
         }
     }
 }
@@ -561,7 +586,7 @@ private fun MemoImageItem(path: String, onLongPress: (() -> Unit)?) {
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun MemoAudioItem(
     index: Int,
@@ -579,8 +604,11 @@ private fun MemoAudioItem(
     val isPlayingThis = isCurrent && playback.isPlaying
     val positionMs = if (isCurrent) playback.positionMs else 0
 
-    // 总时长：与旧 setupAudioPlayer 一致，临时 MediaPlayer prepare 后取 duration
+    // 总时长：与旧 setupAudioPlayer 一致，临时 MediaPlayer prepare 后取 duration；
+    // 同时让波形开始后台解码真实包络（之前这里从未调用过 setAudioFilePath，
+    // 所以波形一直画的是静态占位图）。
     LaunchedEffect(audioPath) {
+        waveView.setAudioFilePath(audioPath)
         withContext(Dispatchers.IO) {
             try {
                 val tempPlayer = MediaPlayer()
@@ -598,22 +626,41 @@ private fun MemoAudioItem(
         }
     }
 
-    // 播放位置刷新 + 波形刷新（旧 startSeekBarUpdate，100ms 一次）
+    // 播放位置刷新 + 波形进度联动（旧 startSeekBarUpdate，100ms 一次）
     LaunchedEffect(isPlayingThis, index) {
         while (isPlayingThis && playback.playingIndex == index && playback.isPlaying) {
             playback.refreshPosition()
-            waveView.updateWaveform(playback.player)
+            if (durationMs > 0) {
+                waveView.setProgress(playback.positionMs.toFloat() / durationMs)
+            }
+            // 个别设备的 MediaPlayer 在结尾不回调 onCompletion，按钮会一直停在暂停态。
+            // 注意 refreshPosition() 在播放自然结束后就不再更新 positionMs（它只在
+            // player.isPlaying 时取值），所以判据必须看 MediaPlayer 本身，不能用位置。
+            val ended = try {
+                val player = playback.player
+                player == null || !player.isPlaying
+            } catch (_: Exception) {
+                true
+            }
+            if (ended) {
+                playback.stop()
+                break
+            }
             delay(100)
         }
     }
 
-    // 旧实现里 setPlaying(true/false) 跟着播放状态走
-    LaunchedEffect(isPlayingThis) {
-        waveView.setPlaying(isPlayingThis)
+    // 播完/停止（playingIndex 归 -1）时把进度清回起点；暂停时 isCurrent 仍为 true，
+    // 进度保留在暂停位置。
+    LaunchedEffect(isCurrent) {
+        if (!isCurrent) waveView.setProgress(0f)
     }
-    DisposableEffect(Unit) {
-        onDispose { waveView.setPlaying(false) }
-    }
+
+    // AndroidView 的 update 不是 @Composable 上下文，颜色先在组合作用域算好再传进去。
+    val playedWaveColor = MaterialTheme.colorScheme.primary.toArgb()
+    val unplayedWaveColor = MaterialTheme.colorScheme.onSurfaceVariant
+        .copy(alpha = 0.35f)
+        .toArgb()
 
     val rowModifier = if (onLongPress != null) {
         Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress)
@@ -644,6 +691,7 @@ private fun MemoAudioItem(
             ) {
                 AndroidView(
                     factory = { waveView },
+                    update = { view -> view.setColors(playedWaveColor, unplayedWaveColor) },
                     modifier = Modifier.fillMaxSize(),
                 )
                 Slider(
@@ -651,12 +699,30 @@ private fun MemoAudioItem(
                     onValueChange = {
                         dragging = true
                         dragValue = it
+                        if (durationMs > 0) {
+                            waveView.setProgress(it / durationMs)
+                        }
                     },
                     onValueChangeFinished = {
-                        playback.seekTo(dragValue.toInt())
+                        // 只有当前条目才 seek；共享的 playback.player 可能正播着别的条目，
+                        // 在未播条目上拖动不能去改那一条的播放位置。
+                        if (isCurrent) playback.seekTo(dragValue.toInt())
                         dragging = false
                     },
                     valueRange = 0f..(if (durationMs > 0) durationMs.toFloat() else 1f),
+                    enabled = isCurrent,
+                    // 只用它做拖动定位；轨道设透明，避免一条灰线横穿刚画好的波形。
+                    track = { sliderState ->
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            modifier = Modifier.height(2.dp),
+                            colors = SliderDefaults.colors(
+                                activeTrackColor = Color.Transparent,
+                                inactiveTrackColor = Color.Transparent,
+                            ),
+                            drawStopIndicator = null,
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.Center),
