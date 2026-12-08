@@ -20,8 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -32,13 +30,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,10 +54,10 @@ import com.assiance.alm.AlmRepository
 import com.assiance.alm.ReminderData
 import com.assiance.alm.ReminderKind
 import com.assiance.alm.nextIntervalTriggers
+import com.assiance.alm.ui.ds.AlmTimeWheel
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
 
 private val INTERVAL_PRESETS = listOf(5, 10, 15, 30, 60)
 
@@ -247,10 +243,20 @@ internal fun IntervalReminderSettingScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (preview.isEmpty()) {
+                // 选择结束日期/时刻后立刻给出具体原因，不用等到点保存才提示。
+                val endsBeforeStart = endMillis < startMillis
                 Text(
-                    text = "当前设置不会触发，请检查开始/结束时间与间隔",
+                    text = if (endsBeforeStart) {
+                        "结束时间不能早于开始时间"
+                    } else {
+                        "当前设置不会触发，请检查开始/结束时间与间隔"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (endsBeforeStart) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             } else {
                 preview.forEach { millis ->
@@ -288,6 +294,7 @@ internal fun IntervalReminderSettingScreen(
                         return@Button
                     }
 
+
                     val id = if (isEditing) reminderId else System.currentTimeMillis().toInt()
                     val existingRingtone = if (isEditing) {
                         AlmRepository.loadReminders(context)
@@ -323,47 +330,25 @@ internal fun IntervalReminderSettingScreen(
     }
 
     if (showStartDatePicker) {
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = utcMillisOf(startDateMillis),
+        DateWheelDialog(
+            initialDateMillis = startDateMillis,
+            onDismiss = { showStartDatePicker = false },
+            onConfirm = { millis ->
+                startDateMillis = millis
+                showStartDatePicker = false
+            },
         )
-        DatePickerDialog(
-            onDismissRequest = { showStartDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { millis ->
-                        startDateMillis = readUtcDate(millis).dayStartMillis()
-                    }
-                    showStartDatePicker = false
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStartDatePicker = false }) { Text("取消") }
-            },
-        ) {
-            DatePicker(state = state)
-        }
     }
 
     if (showEndDatePicker) {
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = utcMillisOf(endDateMillis),
+        DateWheelDialog(
+            initialDateMillis = endDateMillis,
+            onDismiss = { showEndDatePicker = false },
+            onConfirm = { millis ->
+                endDateMillis = millis
+                showEndDatePicker = false
+            },
         )
-        DatePickerDialog(
-            onDismissRequest = { showEndDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.selectedDateMillis?.let { millis ->
-                        endDateMillis = readUtcDate(millis).dayStartMillis()
-                    }
-                    showEndDatePicker = false
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEndDatePicker = false }) { Text("取消") }
-            },
-        ) {
-            DatePicker(state = state)
-        }
     }
 
     timePickerTarget?.let { target ->
@@ -418,7 +403,68 @@ private fun SettingRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 日期选择弹窗：复用待办设置页同一个 [WheelDatePicker]（年/月/日三列滚轮）。
+ *
+ * 不用 M3 的日历选择器：它跟随系统语言，英文设备上会整块显示英文；
+ * 滚轮是本项目自己的文案，与页面其余中文一致。
+ */
+@Composable
+private fun DateWheelDialog(
+    initialDateMillis: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+) {
+    val calendar = remember { Calendar.getInstance().apply { timeInMillis = initialDateMillis } }
+    var year by remember { mutableIntStateOf(calendar.get(Calendar.YEAR)) }
+    var month by remember { mutableIntStateOf(calendar.get(Calendar.MONTH) + 1) }
+    var day by remember { mutableIntStateOf(calendar.get(Calendar.DAY_OF_MONTH)) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "选择日期",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                WheelDatePicker(
+                    year = year,
+                    month = month,
+                    day = day,
+                    onDateChange = { y, m, d ->
+                        year = y
+                        month = m
+                        day = d
+                    },
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    TextButton(onClick = { onConfirm(localDayStartMillis(year, month, day)) }) {
+                        Text("确定")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 时刻选择弹窗。
+ *
+ * 与 alm 的闹钟/待办设置页一致，用 LoveScore 移植过来的 [AlmTimeWheel] 滚轮，
+ * 不再使用 M3 的钟面表盘。
+ */
 @Composable
 private fun TimePickerDialog(
     initialHour: Int,
@@ -426,11 +472,8 @@ private fun TimePickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (hour: Int, minute: Int) -> Unit,
 ) {
-    val state = rememberTimePickerState(
-        initialHour = initialHour,
-        initialMinute = initialMinute,
-        is24Hour = true,
-    )
+    var hour by remember { mutableIntStateOf(initialHour) }
+    var minute by remember { mutableIntStateOf(initialMinute) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
@@ -446,13 +489,18 @@ private fun TimePickerDialog(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(modifier = Modifier.height(16.dp))
-                TimePicker(state = state)
+                AlmTimeWheel(
+                    hour = hour,
+                    minute = minute,
+                    onHourChange = { hour = it },
+                    onMinuteChange = { minute = it },
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     TextButton(onClick = onDismiss) { Text("取消") }
-                    TextButton(onClick = { onConfirm(state.hour, state.minute) }) {
+                    TextButton(onClick = { onConfirm(hour, minute) }) {
                         Text("确定")
                     }
                 }
@@ -482,20 +530,9 @@ private fun combineDateTime(dateMillis: Long, hour: Int, minute: Int): Long =
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
 
-/** DatePicker 使用 UTC 午夜毫秒；这里把本地日期换算成它。 */
-private fun utcMillisOf(localDayStartMillis: Long): Long {
-    val local = Calendar.getInstance().apply { timeInMillis = localDayStartMillis }
-    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+/** 本地某一天零点的毫秒。 */
+private fun localDayStartMillis(year: Int, month: Int, day: Int): Long =
+    Calendar.getInstance().apply {
         clear()
-        set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH))
+        set(year, month - 1, day)
     }.timeInMillis
-}
-
-/** 把 DatePicker 回传的 UTC 毫秒还原成本地日期（零点的 Calendar）。 */
-private fun readUtcDate(millis: Long): Calendar {
-    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
-    return Calendar.getInstance().apply {
-        set(utc.get(Calendar.YEAR), utc.get(Calendar.MONTH), utc.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-}
