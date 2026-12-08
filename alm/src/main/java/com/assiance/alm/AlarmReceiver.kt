@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import android.app.Notification
 
@@ -176,26 +177,29 @@ class AlarmReceiver : BroadcastReceiver() {
      */
     private fun playBeepTwice() {
         try {
-            val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
-            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+            // 走闹钟流：独立音量，手机静音/勿扰下通常仍会响；提醒模式要求能听到。
+            val tone = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 250)
+            Log.d("CronReminder", "提醒模式：播放第一声")
 
             val handler = Handler(Looper.getMainLooper())
             handler.postDelayed({
                 try {
-                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 250)
+                    Log.d("CronReminder", "提醒模式：播放第二声")
                 } catch (_: Exception) {
                     // ignore
                 }
-            }, 220L)
+            }, 400L)
             handler.postDelayed({
                 try {
                     tone.release()
                 } catch (_: Exception) {
                     // ignore
                 }
-            }, 800L)
+            }, 1200L)
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("CronReminder", "提醒模式提示音播放失败", e)
         }
     }
 
