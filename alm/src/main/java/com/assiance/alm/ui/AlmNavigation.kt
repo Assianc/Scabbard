@@ -39,6 +39,12 @@ object AlmRoutes {
     /** 待办设置（原 TodoSettingActivity）。 */
     const val TODO_SETTING = "alm/todo/setting"
 
+    /** 旧版 cron 提醒的编辑页（仅用于编辑已有 cron 提醒）。 */
+    const val CRON_REMINDER_SETTING = "alm/reminder/setting"
+
+    /** 新版「时间段 + 间隔」提醒的新建 / 编辑页。 */
+    const val INTERVAL_REMINDER_SETTING = "alm/reminder/interval"
+
     // ------------------------------------------------------------ 路由 pattern
     const val PATTERN_ALARM_SETTING =
         "alm/alarm/setting?alarmId={alarmId}&alarmTime={alarmTime}&ringtoneUri={ringtoneUri}"
@@ -47,6 +53,13 @@ object AlmRoutes {
         "alm/todo/setting?todoId={todoId}&title={title}&description={description}" +
             "&startTime={startTime}&dueTime={dueTime}" +
             "&startRingtoneUri={startRingtoneUri}&dueRingtoneUri={dueRingtoneUri}"
+
+    const val PATTERN_CRON_REMINDER_SETTING =
+        "alm/reminder/setting?reminderId={reminderId}&title={title}&cron={cron}"
+
+    const val PATTERN_INTERVAL_REMINDER_SETTING =
+        "alm/reminder/interval?reminderId={reminderId}&title={title}" +
+            "&startMillis={startMillis}&endMillis={endMillis}&intervalMinutes={intervalMinutes}"
 
     // ------------------------------------------------------------ 参数名
     const val ARG_ALARM_ID = "alarmId"
@@ -59,6 +72,12 @@ object AlmRoutes {
     const val ARG_TODO_DUE_TIME = "dueTime"
     const val ARG_TODO_START_RINGTONE_URI = "startRingtoneUri"
     const val ARG_TODO_DUE_RINGTONE_URI = "dueRingtoneUri"
+    const val ARG_REMINDER_ID = "reminderId"
+    const val ARG_REMINDER_TITLE = "title"
+    const val ARG_REMINDER_CRON = "cron"
+    const val ARG_REMINDER_START = "startMillis"
+    const val ARG_REMINDER_END = "endMillis"
+    const val ARG_REMINDER_INTERVAL = "intervalMinutes"
 
     // ------------------------------------------------------------ 构造路由
     /**
@@ -105,6 +124,34 @@ object AlmRoutes {
         if (dueRingtoneUri != null) {
             append("&$ARG_TODO_DUE_RINGTONE_URI=${Uri.encode(dueRingtoneUri)}")
         }
+    }
+
+    /** 构造旧版 cron 提醒设置路由；[reminderId] 为 -1 表示新建（仅保留兼容）。 */
+    fun cronReminderSetting(
+        reminderId: Int = -1,
+        title: String = "",
+        cron: String = "",
+    ): String = buildString {
+        append(CRON_REMINDER_SETTING)
+        append("?$ARG_REMINDER_ID=$reminderId")
+        append("&$ARG_REMINDER_TITLE=${Uri.encode(title)}")
+        append("&$ARG_REMINDER_CRON=${Uri.encode(cron)}")
+    }
+
+    /** 构造时间段提醒设置路由；[reminderId] 为 -1 表示新建。 */
+    fun intervalReminderSetting(
+        reminderId: Int = -1,
+        title: String = "",
+        startMillis: Long = -1L,
+        endMillis: Long = -1L,
+        intervalMinutes: Int = 10,
+    ): String = buildString {
+        append(INTERVAL_REMINDER_SETTING)
+        append("?$ARG_REMINDER_ID=$reminderId")
+        append("&$ARG_REMINDER_TITLE=${Uri.encode(title)}")
+        append("&$ARG_REMINDER_START=$startMillis")
+        append("&$ARG_REMINDER_END=$endMillis")
+        append("&$ARG_REMINDER_INTERVAL=$intervalMinutes")
     }
 }
 
@@ -199,6 +246,70 @@ fun NavGraphBuilder.almGraph(
                     entry.arguments?.getString(AlmRoutes.ARG_TODO_START_RINGTONE_URI),
                 initialDueRingtoneUri =
                     entry.arguments?.getString(AlmRoutes.ARG_TODO_DUE_RINGTONE_URI),
+            )
+        }
+    }
+
+    composable(
+        route = AlmRoutes.PATTERN_CRON_REMINDER_SETTING,
+        arguments = listOf(
+            navArgument(AlmRoutes.ARG_REMINDER_ID) {
+                type = NavType.IntType
+                defaultValue = -1
+            },
+            navArgument(AlmRoutes.ARG_REMINDER_TITLE) {
+                type = NavType.StringType
+                defaultValue = ""
+            },
+            navArgument(AlmRoutes.ARG_REMINDER_CRON) {
+                type = NavType.StringType
+                defaultValue = ""
+            },
+        ),
+    ) { entry ->
+        CompositionLocalProvider(LocalAlmGlassState provides glassState) {
+            CronReminderSettingScreen(
+                navController = navController,
+                reminderId = entry.arguments?.getInt(AlmRoutes.ARG_REMINDER_ID) ?: -1,
+                initialTitle = entry.arguments?.getString(AlmRoutes.ARG_REMINDER_TITLE) ?: "",
+                initialCron = entry.arguments?.getString(AlmRoutes.ARG_REMINDER_CRON) ?: "",
+            )
+        }
+    }
+
+    composable(
+        route = AlmRoutes.PATTERN_INTERVAL_REMINDER_SETTING,
+        arguments = listOf(
+            navArgument(AlmRoutes.ARG_REMINDER_ID) {
+                type = NavType.IntType
+                defaultValue = -1
+            },
+            navArgument(AlmRoutes.ARG_REMINDER_TITLE) {
+                type = NavType.StringType
+                defaultValue = ""
+            },
+            navArgument(AlmRoutes.ARG_REMINDER_START) {
+                type = NavType.LongType
+                defaultValue = -1L
+            },
+            navArgument(AlmRoutes.ARG_REMINDER_END) {
+                type = NavType.LongType
+                defaultValue = -1L
+            },
+            navArgument(AlmRoutes.ARG_REMINDER_INTERVAL) {
+                type = NavType.IntType
+                defaultValue = 10
+            },
+        ),
+    ) { entry ->
+        CompositionLocalProvider(LocalAlmGlassState provides glassState) {
+            IntervalReminderSettingScreen(
+                navController = navController,
+                reminderId = entry.arguments?.getInt(AlmRoutes.ARG_REMINDER_ID) ?: -1,
+                initialTitle = entry.arguments?.getString(AlmRoutes.ARG_REMINDER_TITLE) ?: "",
+                initialStartMillis = entry.arguments?.getLong(AlmRoutes.ARG_REMINDER_START) ?: -1L,
+                initialEndMillis = entry.arguments?.getLong(AlmRoutes.ARG_REMINDER_END) ?: -1L,
+                initialIntervalMinutes = entry.arguments?.getInt(AlmRoutes.ARG_REMINDER_INTERVAL) ?: 10,
             )
         }
     }

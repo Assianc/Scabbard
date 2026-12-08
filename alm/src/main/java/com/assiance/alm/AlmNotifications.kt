@@ -87,6 +87,38 @@ object AlmNotifications {
         notificationManager.notify(AlmContract.TODO_NOTIFICATION_ID, builder.build())
     }
 
+    /**
+     * 定时提醒到点的通知。
+     *
+     * 标题是用户填写的提醒内容，正文固定为「定时提醒时间到了」；点击回 alm 首页。
+     * 渠道由 [AlmRepository.createCronReminderNotificationChannel] 在触发点创建。
+     */
+    fun showCronReminderTriggered(context: Context, title: String?) {
+        val pendingIntent = AlmHostNavigation.hostRoutePendingIntent(
+            context = context,
+            requestCode = AlmContract.CRON_REMINDER_NOTIFICATION_ID,
+            route = AlmRoutes.HOME,
+        )
+
+        val builder = NotificationCompat.Builder(
+            context,
+            AlmContract.CRON_REMINDER_CHANNEL_ID,
+        )
+            .setSmallIcon(R.drawable.ic_alarm)
+            .setContentTitle(title?.takeIf { it.isNotBlank() } ?: DEFAULT_CRON_REMINDER_TITLE)
+            .setContentText("定时提醒时间到了")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.notify(AlmContract.CRON_REMINDER_NOTIFICATION_ID, builder.build())
+    }
+
     /** 待办标题为空时的兜底。写法与备忘侧 `ReminderReceiver` 对 title 的处理一致。 */
     private const val DEFAULT_TODO_TITLE = "待办提醒"
+
+    /** 定时提醒内容为空时的兜底。 */
+    private const val DEFAULT_CRON_REMINDER_TITLE = "定时提醒"
 }

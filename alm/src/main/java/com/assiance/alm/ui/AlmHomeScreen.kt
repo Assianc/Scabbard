@@ -1,6 +1,9 @@
 package com.assiance.alm.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -21,6 +24,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,11 +42,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import com.assiance.alm.AlarmData
+import com.assiance.alm.AlmContract
 import com.assiance.alm.AlmReceivers
 import com.assiance.alm.AlmRepository
+import com.assiance.alm.ReminderData
+import com.assiance.alm.ReminderKind
 import com.assiance.alm.TodoData
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -68,11 +76,13 @@ internal fun AlmHomeScreen(navController: NavController) {
 
     var alarms by remember { mutableStateOf<List<AlarmData>>(emptyList()) }
     var todos by remember { mutableStateOf<List<TodoData>>(emptyList()) }
+    var reminders by remember { mutableStateOf<List<ReminderData>>(emptyList()) }
     var currentTab by rememberSaveable { mutableStateOf(TAB_ALARM) }
 
     fun refresh() {
         alarms = AlmRepository.loadAlarms(context)
         todos = AlmRepository.loadTodos(context)
+        reminders = AlmRepository.loadReminders(context)
     }
 
     // 通知渠道 + 动态注册广播（等价于原 Activity 的 onCreate）
@@ -87,9 +97,40 @@ internal fun AlmHomeScreen(navController: NavController) {
         refresh()
     }
 
+    // 定时提醒触发/停用后 Receiver 会广播这个 action：重新读一遍列表，
+    // 让「下次」显示新时间，而不是停在刚刚过去的那一刻。
+    var reminderRefreshNonce by remember { mutableStateOf(0) }
+    DisposableEffect(Unit) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                refresh()
+                reminderRefreshNonce++
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(AlmContract.ALARM_STATUS_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    // 提醒 tab 可见时每 30 秒重算一次「下次」：不依赖广播是否按时到达，
+    // 也保证用户停留在页面上时，时间过了之后显示会自己更新。
+    LaunchedEffect(currentTab) {
+        if (currentTab == TAB_REMINDER) {
+            while (true) {
+                reminderRefreshNonce++
+                delay(30_000)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- 待删除确认
     var pendingDeleteAlarm by remember { mutableStateOf<AlarmData?>(null) }
     var pendingDeleteTodo by remember { mutableStateOf<TodoData?>(null) }
+    var pendingDeleteReminder by remember { mutableStateOf<ReminderData?>(null) }
 
     pendingDeleteAlarm?.let { alarm ->
         AlertDialog(
@@ -127,6 +168,25 @@ internal fun AlmHomeScreen(navController: NavController) {
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteTodo = null }) { Text("取消") }
+            },
+        )
+    }
+
+    pendingDeleteReminder?.let { reminder ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteReminder = null },
+            title = { Text("删除提醒") },
+            text = { Text("确定要删除这条定时提醒吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteReminder = null
+                    AlmRepository.deleteReminder(context, reminder.id)
+                    reminders = reminders - reminder
+                    Toast.makeText(context, "提醒已删除", Toast.LENGTH_SHORT).show()
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteReminder = null }) { Text("取消") }
             },
         )
     }
@@ -266,6 +326,11 @@ internal fun AlmHomeScreen(navController: NavController) {
                         onClick = { currentTab = TAB_TODO },
                         text = { Text("待办") },
                     )
+                    Tab(
+                        selected = currentTab == TAB_REMINDER,
+                        onClick = { currentTab = TAB_REMINDER },
+                        text = { Text("提醒") },
+                    )
                 }
 
                 Box(
@@ -362,18 +427,74 @@ internal fun AlmHomeScreen(navController: NavController) {
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+
+                    KeepAlivePane(visible = currentTab == TAB_REMINDER) {
+                        ReminderListView(
+                            reminders = reminders,
+                            onDeleteClick = { pendingDeleteReminder = it },
+                            onToggleClick = { reminder, enabled ->
+                                if (enabled) {
+                                    val updated = reminder.copy(isEnabled = true)
+                                    if (AlmRepository.setReminder(context, updated)) {
+                                        reminders = reminders.map {
+                                            if (it.id == reminder.id) updated else it
+                                        }
+                                        AlmRepository.saveReminders(context, reminders)
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "该提醒没有可触发的未来时间，无法启用",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                } else {
+                                    AlmRepository.cancelScheduledReminder(context, reminder.id)
+                                    val updated = reminder.copy(isEnabled = false)
+                                    reminders = reminders.map {
+                                        if (it.id == reminder.id) updated else it
+                                    }
+                                    AlmRepository.saveReminders(context, reminders)
+                                }
+                            },
+                            onReminderClick = { reminder ->
+                                when (reminder.kind) {
+                                    ReminderKind.CRON -> navController.navigate(
+                                        AlmRoutes.cronReminderSetting(
+                                            reminderId = reminder.id,
+                                            title = reminder.title,
+                                            cron = reminder.cronExpression,
+                                        )
+                                    )
+
+                                    ReminderKind.INTERVAL -> navController.navigate(
+                                        AlmRoutes.intervalReminderSetting(
+                                            reminderId = reminder.id,
+                                            title = reminder.title,
+                                            startMillis = reminder.startTimeMillis,
+                                            endMillis = reminder.endTimeMillis,
+                                            intervalMinutes = reminder.intervalMinutes,
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            refreshNonce = reminderRefreshNonce,
+                        )
+                    }
                 }
             }
 
             DraggableAddFab(
                 isAlarmTab = currentTab == TAB_ALARM,
+                isReminderTab = currentTab == TAB_REMINDER,
                 containerSize = containerSize,
                 onClick = {
                     navController.navigate(
-                        if (currentTab == TAB_ALARM) {
-                            AlmRoutes.alarmSetting()
-                        } else {
-                            AlmRoutes.todoSetting()
+                        when (currentTab) {
+                            TAB_ALARM -> AlmRoutes.alarmSetting()
+                            TAB_TODO -> AlmRoutes.todoSetting()
+                            // 新建统一走「时间段 + 间隔」；旧 cron 提醒仍可从列表点进去编辑
+                            else -> AlmRoutes.intervalReminderSetting()
                         }
                     )
                 },
@@ -409,3 +530,4 @@ private fun KeepAlivePane(
 
 private const val TAB_ALARM = 0
 private const val TAB_TODO = 1
+private const val TAB_REMINDER = 2

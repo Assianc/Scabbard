@@ -857,4 +857,189 @@ object AlmRepository {
             .commit()
         Log.d("CalendarScreen", "删除待办历史记录, commit: $success, 新数据: $newJsonArray")
     }
+
+    // ================================================================ 定时提醒
+
+    /** 提醒通知的渠道。创建时机与待办渠道一致：发通知前紧贴调用，幂等。 */
+    fun createCronReminderNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                AlmContract.CRON_REMINDER_CHANNEL_ID,
+                "定时提醒",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "冬去鸟鸣时定时提醒通知"
+            }
+            val manager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun loadReminders(context: Context): List<ReminderData> {
+        val prefs = context.getSharedPreferences(
+            AlmContract.CRON_REMINDER_PREFS,
+            Context.MODE_PRIVATE,
+        )
+        val json = prefs.getString(AlmContract.CRON_REMINDER_LIST_KEY, "[]")
+        return try {
+            val array = JSONArray(json)
+            (0 until array.length()).mapNotNull { i ->
+                val obj = array.getJSONObject(i)
+                val kind = when (obj.optString("kind", "")) {
+                    ReminderKind.INTERVAL.name -> ReminderKind.INTERVAL
+                    ReminderKind.CRON.name -> ReminderKind.CRON
+                    // 旧数据没有 kind 字段：有开始时间就按时间段提醒处理
+                    else -> if (obj.optLong("startTimeMillis", 0L) > 0L) {
+                        ReminderKind.INTERVAL
+                    } else {
+                        ReminderKind.CRON
+                    }
+                }
+                val cronExpression = obj.optString("cronExpression", "")
+                if (kind == ReminderKind.CRON && cronExpression.isBlank()) {
+                    return@mapNotNull null
+                }
+                ReminderData(
+                    id = obj.getInt("id"),
+                    title = obj.optString("title", ""),
+                    kind = kind,
+                    cronExpression = cronExpression,
+                    startTimeMillis = obj.optLong("startTimeMillis", 0L),
+                    endTimeMillis = obj.optLong("endTimeMillis", 0L),
+                    intervalMinutes = obj.optInt("intervalMinutes", 10),
+                    isEnabled = obj.optBoolean("isEnabled", true),
+                    ringtoneUri = obj.optString("ringtoneUri", null),
+                )
+            }.sortedBy { it.id }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            emptyList()
+        }
+    }
+
+    fun saveReminders(context: Context, reminders: List<ReminderData>) {
+        val array = JSONArray()
+        reminders.forEach { reminder ->
+            array.put(JSONObject().apply {
+                put("id", reminder.id)
+                put("title", reminder.title)
+                put("kind", reminder.kind.name)
+                put("cronExpression", reminder.cronExpression)
+                put("startTimeMillis", reminder.startTimeMillis)
+                put("endTimeMillis", reminder.endTimeMillis)
+                put("intervalMinutes", reminder.intervalMinutes)
+                put("isEnabled", reminder.isEnabled)
+                put("ringtoneUri", reminder.ringtoneUri)
+            })
+        }
+        context.getSharedPreferences(AlmContract.CRON_REMINDER_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(AlmContract.CRON_REMINDER_LIST_KEY, array.toString())
+            .apply()
+    }
+
+    fun upsertReminder(context: Context, reminder: ReminderData, isEditing: Boolean) {
+        val reminders = loadReminders(context).toMutableList()
+        val index = reminders.indexOfFirst { it.id == reminder.id }
+        if (index >= 0) {
+            reminders[index] = reminder
+        } else {
+            reminders.add(reminder)
+        }
+        saveReminders(context, reminders)
+    }
+
+    /** 删除提醒并撤销已经排好的 AlarmManager 任务（两种类型的 action 都撤销）。 */
+    fun deleteReminder(context: Context, reminderId: Int) {
+        cancelScheduledReminder(context, reminderId)
+        saveReminders(context, loadReminders(context).filterNot { it.id == reminderId })
+    }
+
+    /**
+     * 按提醒类型计算下一次触发并注册精确闹钟（与现有闹钟同一套）。
+     *
+     * @return 无法计算（cron 非法 / 时间段已结束）或注册失败时返回 false
+     */
+    fun setReminder(context: Context, reminder: ReminderData): Boolean {
+        if (!reminder.isEnabled) {
+            cancelScheduledReminder(context, reminder.id)
+            return false
+        }
+
+        val next = when (reminder.kind) {
+            ReminderKind.CRON -> CronSchedule.parse(reminder.cronExpression)
+                ?.let { CronSchedule.nextAfter(it) }
+
+            ReminderKind.INTERVAL -> nextIntervalTrigger(reminder, System.currentTimeMillis())
+        } ?: return false
+
+        val action = when (reminder.kind) {
+            ReminderKind.CRON -> AlmContract.CRON_REMINDER_ACTION
+            ReminderKind.INTERVAL -> AlmContract.INTERVAL_REMINDER_ACTION
+        }
+        val requestCode = when (reminder.kind) {
+            ReminderKind.CRON -> AlmContract.CRON_REMINDER_REQUEST_BASE + reminder.id
+            ReminderKind.INTERVAL -> AlmContract.INTERVAL_REMINDER_REQUEST_BASE + reminder.id
+        }
+
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(action).apply {
+            `package` = context.packageName
+            putExtra("reminder_id", reminder.id)
+            putExtra("reminder_title", reminder.title)
+            putExtra("ringtone_uri", reminder.ringtoneUri)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return try {
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(next, pendingIntent),
+                pendingIntent,
+            )
+            Log.d(
+                "CronReminder",
+                "设置定时提醒：${
+                    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                        .format(next)
+                }",
+            )
+            true
+        } catch (e: Exception) {
+            Log.e("CronReminder", "设置定时提醒失败", e)
+            false
+        }
+    }
+
+    /** 同时撤销两种 action 的 PendingIntent，避免提醒类型切换后残留。 */
+    fun cancelScheduledReminder(context: Context, reminderId: Int) {
+        cancelPendingIntent(
+            context,
+            AlmContract.CRON_REMINDER_ACTION,
+            AlmContract.CRON_REMINDER_REQUEST_BASE + reminderId,
+        )
+        cancelPendingIntent(
+            context,
+            AlmContract.INTERVAL_REMINDER_ACTION,
+            AlmContract.INTERVAL_REMINDER_REQUEST_BASE + reminderId,
+        )
+    }
+
+    private fun cancelPendingIntent(context: Context, action: String, requestCode: Int) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(action).apply {
+            `package` = context.packageName
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        alarmManager.cancel(pendingIntent)
+    }
 }

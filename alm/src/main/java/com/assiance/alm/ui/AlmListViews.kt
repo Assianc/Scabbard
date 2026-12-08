@@ -51,8 +51,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.assiance.alm.AlarmData
+import com.assiance.alm.CronSchedule
 import com.assiance.alm.R
+import com.assiance.alm.ReminderData
+import com.assiance.alm.ReminderKind
 import com.assiance.alm.TodoData
+import com.assiance.alm.nextIntervalTrigger
 import io.github.nadeemiqbal.liquidglass.liquidGlass
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -401,6 +405,113 @@ private fun AlmGlassListItem(
 private val alarmTimeFormatter = SimpleDateFormat("HH:mm", Locale.getDefault())
 
 private val todoTimeFormatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+
+private val cronReminderTimeFormatter = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+private val reminderDateFormatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+private val reminderTimeFormatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+/**
+ * 首页「定时提醒」列表。
+ *
+ * 两种提醒混排：
+ * - 旧版 cron：副标题显示表达式；
+ * - 新版时间段：副标题显示「MM-dd HH:mm–HH:mm · 每 N 分钟」。
+ *
+ * 第三行统一显示「下次触发」。与闹钟/待办同一套玻璃条目：点击编辑、长按/侧滑删除、
+ * 开关控制启用。
+ */
+@Composable
+internal fun ReminderListView(
+    reminders: List<ReminderData>,
+    onDeleteClick: (ReminderData) -> Unit,
+    onToggleClick: (ReminderData, Boolean) -> Unit,
+    onReminderClick: (ReminderData) -> Unit,
+    modifier: Modifier = Modifier,
+    /** 每次提醒触发后自增，用来强制重算「下次」——提醒对象本身内容没变，Compose 会跳过重组。 */
+    refreshNonce: Int = 0,
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            horizontal = LIST_HORIZONTAL_PADDING_DP.dp,
+            vertical = LIST_VERTICAL_PADDING_DP.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(ITEM_VERTICAL_SPACING),
+    ) {
+        items(reminders, key = { it.id }) { reminder ->
+            // refreshNonce 参与 key：触发后广播会让它自增，从而重新计算「下次」；
+            // 不加的话提醒对象值没变，Compose 会跳过这一项的重组，界面停在旧时间。
+            val nextRun = remember(reminder, refreshNonce) {
+                when (reminder.kind) {
+                    ReminderKind.CRON -> CronSchedule.parse(reminder.cronExpression)
+                        ?.let { CronSchedule.nextAfter(it) }
+
+                    ReminderKind.INTERVAL ->
+                        nextIntervalTrigger(reminder, System.currentTimeMillis())
+                }
+            }
+            val summary = when (reminder.kind) {
+                ReminderKind.CRON -> reminder.cronExpression
+                ReminderKind.INTERVAL -> intervalSummary(reminder)
+            }
+
+            AlmGlassListItem(
+                onClick = { onReminderClick(reminder) },
+                onLongClick = { onDeleteClick(reminder) },
+                onDelete = { onDeleteClick(reminder) },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = reminder.title.ifBlank { "定时提醒" },
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = summary,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = when {
+                                !reminder.isEnabled -> "已停用"
+                                nextRun != null ->
+                                    "下次：" + cronReminderTimeFormatter.format(nextRun)
+
+                                else -> "没有可触发的未来时间"
+                            },
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = reminder.isEnabled,
+                        onCheckedChange = { onToggleClick(reminder, it) },
+                        modifier = Modifier.padding(end = 16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 时间段提醒的副标题：同一天只写一次日期，跨天两端都写。 */
+private fun intervalSummary(reminder: ReminderData): String {
+    val start = reminderDateFormatter.format(reminder.startTimeMillis)
+    val end = reminderDateFormatter.format(reminder.endTimeMillis)
+    val range = if (start.take(5) == end.take(5)) {
+        "$start–${reminderTimeFormatter.format(reminder.endTimeMillis)}"
+    } else {
+        "$start – $end"
+    }
+    return "$range · 每 ${reminder.intervalMinutes} 分钟"
+}
 
 /** 原 `AlarmAdapter.buildRepeatText`，逐个分支照搬。 */
 private fun buildRepeatText(repeatDays: BooleanArray): String {

@@ -61,6 +61,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.assiance.convert.cron.CronDialect
+import com.assiance.convert.cron.CronPresetParser
+import com.assiance.convert.cron.CronPresetStore
 import com.assiance.convert.cron.CronSpec
 import com.assiance.convert.cron.Recurrence
 import com.assiance.convert.cron.WeekDay
@@ -117,6 +119,10 @@ internal fun CronConverterScreen(onBack: () -> Unit) {
     var showDatePicker by remember { mutableStateOf(false) }
     var showDayOfMonthPicker by remember { mutableStateOf(false) }
 
+    // 「冬去鸟鸣时」的定时提醒会读取这份收藏，见 CronPresetStore 的约定。
+    var presets by remember { mutableStateOf(CronPresetStore.load(context)) }
+    var detailPreset by remember { mutableStateOf<String?>(null) }
+
     // ---------------------------------------------------------------- 表达式
     val spec = CronSpec(
         dialect = dialect,
@@ -172,6 +178,46 @@ internal fun CronConverterScreen(onBack: () -> Unit) {
             )
 
             NextRunsCard(times = upcoming)
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("表达式收藏")
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val saved = CronPresetStore.save(context, expression)
+                    presets = CronPresetStore.load(context)
+                    Toast.makeText(
+                        context,
+                        if (saved) "已保存到列表" else "该表达式已在列表中",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }) {
+                    Text("保存当前表达式")
+                }
+            }
+
+            if (presets.isEmpty()) {
+                Text(
+                    text = "还没有保存的表达式",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    presets.forEach { preset ->
+                        Text(
+                            text = preset,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable { detailPreset = preset }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
 
             SectionLabel("方言")
             ChipRow(
@@ -320,6 +366,72 @@ internal fun CronConverterScreen(onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = { showDayOfMonthPicker = false }) { Text("确定") }
+            },
+        )
+    }
+
+    detailPreset?.let { preset ->
+        val detail = remember(preset) { CronPresetParser.describe(preset, 3) }
+        val previewFormatter = remember {
+            SimpleDateFormat("MM-dd HH:mm:ss EEEE", Locale.getDefault())
+        }
+        AlertDialog(
+            onDismissRequest = { detailPreset = null },
+            title = { Text("表达式详情") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (detail == null) {
+                        Text("无法解析该表达式")
+                    } else {
+                        Text(
+                            text = "${detail.dialect.label}（${detail.fields.size} 段）",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        detail.fields.forEachIndexed { index, field ->
+                            Text(
+                                text = "${detail.dialect.fieldNames[index]}：$field",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "接下来 3 次",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (detail.nextRuns.isEmpty()) {
+                            Text(
+                                text = "没有可触发的未来时间",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            detail.nextRuns.forEach { millis ->
+                                Text(
+                                    text = previewFormatter.format(millis),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(
+                        Context.CLIPBOARD_SERVICE,
+                    ) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("cron", preset))
+                    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                    detailPreset = null
+                }) { Text("复制") }
+            },
+            dismissButton = {
+                TextButton(onClick = { detailPreset = null }) { Text("关闭") }
             },
         )
     }

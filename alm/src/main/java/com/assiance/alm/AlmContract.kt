@@ -28,6 +28,21 @@ object AlmContract {
     const val TODO_CHANNEL_ID = "TodoChannel"
     const val TODO_NOTIFICATION_ID = 2
 
+    // ------------------------------------------------------------ 定时提醒
+    internal const val CRON_REMINDER_PREFS = "cron_reminder_prefs"
+    internal const val CRON_REMINDER_LIST_KEY = "cron_reminder_list"
+
+    /** 与闹钟/待办的 request code 错开，避免 PendingIntent 互相覆盖。 */
+    internal const val CRON_REMINDER_REQUEST_BASE = 4_000_000
+
+    /** 新版「时间段 + 间隔」提醒单独一段 request code，与旧 cron 的 id 不冲突。 */
+    internal const val INTERVAL_REMINDER_REQUEST_BASE = 5_000_000
+
+    const val CRON_REMINDER_ACTION = "com.assiance.alm.CRON_REMINDER"
+    const val INTERVAL_REMINDER_ACTION = "com.assiance.alm.INTERVAL_REMINDER"
+    const val CRON_REMINDER_CHANNEL_ID = "CronReminderChannel"
+    const val CRON_REMINDER_NOTIFICATION_ID = 3
+
     // ------------------------------------------------------------ 法定假期
     /** 假期缓存（每年一个键，存原始 JSON 响应体）。见 `HolidayRepository`。 */
     internal const val HOLIDAY_PREFS = "holiday_prefs"
