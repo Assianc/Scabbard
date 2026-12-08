@@ -463,6 +463,7 @@ internal fun AlmHomeScreen(navController: NavController) {
                                             reminderId = reminder.id,
                                             title = reminder.title,
                                             cron = reminder.cronExpression,
+                                            ringMode = reminder.ringMode.name,
                                         )
                                     )
 
@@ -473,6 +474,7 @@ internal fun AlmHomeScreen(navController: NavController) {
                                             startMillis = reminder.startTimeMillis,
                                             endMillis = reminder.endTimeMillis,
                                             intervalMinutes = reminder.intervalMinutes,
+                                            ringMode = reminder.ringMode.name,
                                         )
                                     )
                                 }

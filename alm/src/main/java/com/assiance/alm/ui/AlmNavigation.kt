@@ -10,6 +10,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.assiance.alm.ReminderMode
 import io.github.nadeemiqbal.liquidglass.LiquidGlassState
 
 /**
@@ -55,11 +56,12 @@ object AlmRoutes {
             "&startRingtoneUri={startRingtoneUri}&dueRingtoneUri={dueRingtoneUri}"
 
     const val PATTERN_CRON_REMINDER_SETTING =
-        "alm/reminder/setting?reminderId={reminderId}&title={title}&cron={cron}"
+        "alm/reminder/setting?reminderId={reminderId}&title={title}&cron={cron}&ringMode={ringMode}"
 
     const val PATTERN_INTERVAL_REMINDER_SETTING =
         "alm/reminder/interval?reminderId={reminderId}&title={title}" +
-            "&startMillis={startMillis}&endMillis={endMillis}&intervalMinutes={intervalMinutes}"
+            "&startMillis={startMillis}&endMillis={endMillis}&intervalMinutes={intervalMinutes}" +
+            "&ringMode={ringMode}"
 
     // ------------------------------------------------------------ 参数名
     const val ARG_ALARM_ID = "alarmId"
@@ -78,6 +80,7 @@ object AlmRoutes {
     const val ARG_REMINDER_START = "startMillis"
     const val ARG_REMINDER_END = "endMillis"
     const val ARG_REMINDER_INTERVAL = "intervalMinutes"
+    const val ARG_REMINDER_RING_MODE = "ringMode"
 
     // ------------------------------------------------------------ 构造路由
     /**
@@ -131,11 +134,13 @@ object AlmRoutes {
         reminderId: Int = -1,
         title: String = "",
         cron: String = "",
+        ringMode: String = "ALARM",
     ): String = buildString {
         append(CRON_REMINDER_SETTING)
         append("?$ARG_REMINDER_ID=$reminderId")
         append("&$ARG_REMINDER_TITLE=${Uri.encode(title)}")
         append("&$ARG_REMINDER_CRON=${Uri.encode(cron)}")
+        append("&$ARG_REMINDER_RING_MODE=$ringMode")
     }
 
     /** 构造时间段提醒设置路由；[reminderId] 为 -1 表示新建。 */
@@ -145,6 +150,7 @@ object AlmRoutes {
         startMillis: Long = -1L,
         endMillis: Long = -1L,
         intervalMinutes: Int = 10,
+        ringMode: String = "NOTIFY",
     ): String = buildString {
         append(INTERVAL_REMINDER_SETTING)
         append("?$ARG_REMINDER_ID=$reminderId")
@@ -152,6 +158,7 @@ object AlmRoutes {
         append("&$ARG_REMINDER_START=$startMillis")
         append("&$ARG_REMINDER_END=$endMillis")
         append("&$ARG_REMINDER_INTERVAL=$intervalMinutes")
+        append("&$ARG_REMINDER_RING_MODE=$ringMode")
     }
 }
 
@@ -265,6 +272,10 @@ fun NavGraphBuilder.almGraph(
                 type = NavType.StringType
                 defaultValue = ""
             },
+            navArgument(AlmRoutes.ARG_REMINDER_RING_MODE) {
+                type = NavType.StringType
+                defaultValue = ReminderMode.ALARM.name
+            },
         ),
     ) { entry ->
         CompositionLocalProvider(LocalAlmGlassState provides glassState) {
@@ -273,6 +284,10 @@ fun NavGraphBuilder.almGraph(
                 reminderId = entry.arguments?.getInt(AlmRoutes.ARG_REMINDER_ID) ?: -1,
                 initialTitle = entry.arguments?.getString(AlmRoutes.ARG_REMINDER_TITLE) ?: "",
                 initialCron = entry.arguments?.getString(AlmRoutes.ARG_REMINDER_CRON) ?: "",
+                initialRingMode = parseReminderMode(
+                    entry.arguments?.getString(AlmRoutes.ARG_REMINDER_RING_MODE),
+                    ReminderMode.ALARM,
+                ),
             )
         }
     }
@@ -300,6 +315,10 @@ fun NavGraphBuilder.almGraph(
                 type = NavType.IntType
                 defaultValue = 10
             },
+            navArgument(AlmRoutes.ARG_REMINDER_RING_MODE) {
+                type = NavType.StringType
+                defaultValue = ReminderMode.NOTIFY.name
+            },
         ),
     ) { entry ->
         CompositionLocalProvider(LocalAlmGlassState provides glassState) {
@@ -310,6 +329,10 @@ fun NavGraphBuilder.almGraph(
                 initialStartMillis = entry.arguments?.getLong(AlmRoutes.ARG_REMINDER_START) ?: -1L,
                 initialEndMillis = entry.arguments?.getLong(AlmRoutes.ARG_REMINDER_END) ?: -1L,
                 initialIntervalMinutes = entry.arguments?.getInt(AlmRoutes.ARG_REMINDER_INTERVAL) ?: 10,
+                initialRingMode = parseReminderMode(
+                    entry.arguments?.getString(AlmRoutes.ARG_REMINDER_RING_MODE),
+                    ReminderMode.NOTIFY,
+                ),
             )
         }
     }
@@ -384,3 +407,7 @@ object AlmHostNavigation {
         PendingIntent.FLAG_IMMUTABLE
     )
 }
+
+/** 读取路由参数里的响铃模式；非法值退回 [fallback]。 */
+private fun parseReminderMode(value: String?, fallback: ReminderMode): ReminderMode =
+    runCatching { ReminderMode.valueOf(value.orEmpty()) }.getOrDefault(fallback)

@@ -93,7 +93,12 @@ object AlmNotifications {
      * 标题是用户填写的提醒内容，正文固定为「定时提醒时间到了」；点击回 alm 首页。
      * 渠道由 [AlmRepository.createCronReminderNotificationChannel] 在触发点创建。
      */
-    fun showCronReminderTriggered(context: Context, title: String?) {
+    fun showCronReminderTriggered(
+        context: Context,
+        title: String?,
+        /** 提醒模式：声音由两声提示音负责，通知本身保持静音。 */
+        silent: Boolean = false,
+    ) {
         val pendingIntent = AlmHostNavigation.hostRoutePendingIntent(
             context = context,
             requestCode = AlmContract.CRON_REMINDER_NOTIFICATION_ID,
@@ -110,6 +115,7 @@ object AlmNotifications {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .setSilent(silent)
 
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +50,7 @@ import com.assiance.alm.CronPresetStore
 import com.assiance.alm.CronSchedule
 import com.assiance.alm.ReminderData
 import com.assiance.alm.ReminderKind
+import com.assiance.alm.ReminderMode
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -67,6 +70,7 @@ internal fun CronReminderSettingScreen(
     reminderId: Int,
     initialTitle: String,
     initialCron: String,
+    initialRingMode: ReminderMode = ReminderMode.ALARM,
 ) {
     val context = LocalContext.current
     val isEditing = reminderId != -1
@@ -75,6 +79,7 @@ internal fun CronReminderSettingScreen(
     var cronText by rememberSaveable {
         mutableStateOf(initialCron.ifBlank { DEFAULT_CRON })
     }
+    var ringMode by rememberSaveable { mutableStateOf(initialRingMode) }
     var error by remember { mutableStateOf<String?>(null) }
 
     // 从晨昏保存的表达式里挑一条应用；点击后先确认，再填入输入框。
@@ -147,6 +152,33 @@ internal fun CronReminderSettingScreen(
                 Text("从晨昏列表选择")
             }
 
+            Text(
+                text = "响铃方式",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = ringMode == ReminderMode.ALARM,
+                    onClick = { ringMode = ReminderMode.ALARM },
+                    label = { Text("闹铃模式") },
+                )
+                FilterChip(
+                    selected = ringMode == ReminderMode.NOTIFY,
+                    onClick = { ringMode = ReminderMode.NOTIFY },
+                    label = { Text("提醒模式") },
+                )
+            }
+            Text(
+                text = if (ringMode == ReminderMode.ALARM) {
+                    "循环响铃并弹出悬浮窗，需要点「停止」结束"
+                } else {
+                    "只滴滴响两声并发送一条静音通知，不需要回应"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             error?.let { message ->
                 Text(
                     text = message,
@@ -206,6 +238,7 @@ internal fun CronReminderSettingScreen(
                         cronExpression = expression,
                         isEnabled = true,
                         ringtoneUri = existingRingtone,
+                        ringMode = ringMode,
                     )
 
                     AlmRepository.upsertReminder(context, reminder, isEditing)
