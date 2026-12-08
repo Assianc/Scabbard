@@ -84,12 +84,20 @@ internal fun DraggableAddFab(
         }
     }
 
-    // 切页时自转，方向与原来的 rotation(360f) / rotation(-360f) 一致
+    // 图标：闹钟 / 待办 / 提醒各一个
+    val icon = when {
+        isAlarmTab -> Icons.Filled.AddAlarm
+        isReminderTab -> Icons.Filled.NotificationAdd
+        else -> Icons.Filled.AddTask
+    }
+
+    // 切页时自转。跟着图标变化走：三个 tab 任意切换都会转一圈，
+    // 只用 isAlarmTab 的话「待办 → 提醒」两者都是 false，不会触发旋转。
     var rotation by remember { mutableFloatStateOf(0f) }
     var rotationInitialized by remember { mutableStateOf(false) }
-    LaunchedEffect(isAlarmTab) {
+    LaunchedEffect(icon) {
         if (rotationInitialized) {
-            rotation += if (isAlarmTab) 360f else -360f
+            rotation += 360f
         } else {
             rotationInitialized = true
         }
@@ -143,11 +151,6 @@ internal fun DraggableAddFab(
                 )
             },
     ) {
-        val icon = when {
-            isAlarmTab -> Icons.Filled.AddAlarm
-            isReminderTab -> Icons.Filled.NotificationAdd
-            else -> Icons.Filled.AddTask
-        }
         Crossfade(
             targetState = icon,
             animationSpec = tween(durationMillis = FAB_ICON_SWAP_DURATION_MS),
