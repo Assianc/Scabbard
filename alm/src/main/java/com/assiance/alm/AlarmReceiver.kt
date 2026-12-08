@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -50,32 +51,67 @@ class AlarmReceiver : BroadcastReceiver() {
             AlmContract.CRON_REMINDER_ACTION,
             AlmContract.INTERVAL_REMINDER_ACTION -> {
                 val reminderId = intent.getIntExtra("reminder_id", -1)
-                val reminderTitle = intent.getStringExtra("reminder_title").orEmpty()
+                val fallbackTitle = intent.getStringExtra("reminder_title").orEmpty()
                 val ringtoneUri = intent.getStringExtra("ringtone_uri")
+                val reminder = if (reminderId != -1) {
+                    AlmRepository.loadReminders(context).firstOrNull { it.id == reminderId }
+                } else {
+                    null
+                }
+                val title = reminder?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle
+                val triggerTime = intent.getLongExtra("trigger_time", System.currentTimeMillis())
 
-                // 与闹钟走同一套响铃 + 悬浮窗 + 通知，保证「冬去鸟鸣时」里的提醒体验一致。
-                playAlarm(context, ringtoneUri)
-                context.startService(
-                    Intent(context, AlarmFloatingService::class.java).apply {
-                        putExtra(AlarmFloatingService.EXTRA_REMINDER_TITLE, reminderTitle)
-                    },
-                )
-                AlmRepository.createCronReminderNotificationChannel(context)
-                AlmNotifications.showCronReminderTriggered(context, reminderTitle)
+                // 时间段提醒的最后一次：提醒模式也改用闹铃，让用户明确知道这个时段结束了。
+                val isLastIntervalTrigger = reminder != null &&
+                    reminder.kind == ReminderKind.INTERVAL &&
+                    nextIntervalTrigger(reminder, triggerTime) == null
+                val effectiveMode = if (
+                    reminder?.ringMode == ReminderMode.NOTIFY && isLastIntervalTrigger
+                ) {
+                    ReminderMode.ALARM
+                } else {
+                    reminder?.ringMode ?: ReminderMode.ALARM
+                }
+                val floatingTitle = if (isLastIntervalTrigger) {
+                    title.ifBlank { "定时提醒" } + "（最后一次）"
+                } else {
+                    title
+                }
 
-                // AlarmManager 的 PendingIntent 触发后不会自动重复，必须重排下一次。
+                when (effectiveMode) {
+                    ReminderMode.ALARM -> {
+                        // 原来的行为：循环响铃 + 悬浮窗，由用户点「停止」结束。
+                        playAlarm(context, ringtoneUri)
+                        context.startService(
+                            Intent(context, AlarmFloatingService::class.java).apply {
+                                putExtra(AlarmFloatingService.EXTRA_REMINDER_TITLE, floatingTitle)
+                            },
+                        )
+                        AlmRepository.createCronReminderNotificationChannel(context)
+                        AlmNotifications.showCronReminderTriggered(context, floatingTitle)
+                    }
+
+                    ReminderMode.NOTIFY -> {
+                        // 只「滴滴」两声 + 一条静音通知：不弹悬浮窗、不需要用户回应。
+                        playBeepTwice()
+                        AlmRepository.createCronReminderNotificationChannel(context)
+                        AlmNotifications.showCronReminderTriggered(
+                            context,
+                            title,
+                            silent = true,
+                        )
+                    }
+                }
+
+                // AlarmManager 的 PendingIntent 触发后不会自动重复，两种模式都要重排。
                 // 时间段提醒排到结束时间之后时 setReminder 返回 false，自动停用。
-                if (reminderId != -1) {
-                    val reminder = AlmRepository.loadReminders(context)
-                        .firstOrNull { it.id == reminderId }
-                    if (reminder != null && reminder.isEnabled) {
-                        if (!AlmRepository.setReminder(context, reminder)) {
-                            AlmRepository.upsertReminder(
-                                context,
-                                reminder.copy(isEnabled = false),
-                                isEditing = true,
-                            )
-                        }
+                if (reminder != null && reminder.isEnabled) {
+                    if (!AlmRepository.setReminder(context, reminder)) {
+                        AlmRepository.upsertReminder(
+                            context,
+                            reminder.copy(isEnabled = false),
+                            isEditing = true,
+                        )
                     }
                 }
 
@@ -129,6 +165,37 @@ class AlarmReceiver : BroadcastReceiver() {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 「提醒模式」的两声短提示音。
+     *
+     * 用 ToneGenerator 而不是 MediaPlayer：这里只要两声短促的「滴」，不需要加载铃声、
+     * 不需要循环，也不参与闹钟的停止逻辑。
+     */
+    private fun playBeepTwice() {
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+
+            val handler = Handler(Looper.getMainLooper())
+            handler.postDelayed({
+                try {
+                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+                } catch (_: Exception) {
+                    // ignore
+                }
+            }, 220L)
+            handler.postDelayed({
+                try {
+                    tone.release()
+                } catch (_: Exception) {
+                    // ignore
+                }
+            }, 800L)
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 

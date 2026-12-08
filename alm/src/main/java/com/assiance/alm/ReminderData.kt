@@ -4,6 +4,16 @@ package com.assiance.alm
 enum class ReminderKind { CRON, INTERVAL }
 
 /**
+ * 响铃方式。
+ *
+ * - [ALARM]：原来的行为，循环响铃 + 悬浮窗，需要点「停止」；
+ * - [NOTIFY]：只「滴滴」两声 + 一条静音通知，不弹悬浮窗、不需要回应。
+ *
+ * 旧数据没有这个字段，读取时按 [ALARM] 处理，保证已有提醒行为不变。
+ */
+enum class ReminderMode { ALARM, NOTIFY }
+
+/**
  * 一条定时提醒。
  *
  * 2026-12 起新建的提醒使用「时间段 + 间隔」；此前按 cron 表达式创建的旧提醒继续保留，
@@ -23,4 +33,6 @@ data class ReminderData(
     val intervalMinutes: Int = 10,
     val isEnabled: Boolean = true,
     val ringtoneUri: String? = null,
+    /** 响铃方式；旧数据缺省按闹铃模式。 */
+    val ringMode: ReminderMode = ReminderMode.ALARM,
 )

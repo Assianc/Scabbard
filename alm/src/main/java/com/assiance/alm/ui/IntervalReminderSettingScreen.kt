@@ -53,6 +53,7 @@ import com.assiance.alm.AlmContract
 import com.assiance.alm.AlmRepository
 import com.assiance.alm.ReminderData
 import com.assiance.alm.ReminderKind
+import com.assiance.alm.ReminderMode
 import com.assiance.alm.nextIntervalTriggers
 import com.assiance.alm.ui.ds.AlmTimeWheel
 import java.text.SimpleDateFormat
@@ -78,6 +79,7 @@ internal fun IntervalReminderSettingScreen(
     initialStartMillis: Long,
     initialEndMillis: Long,
     initialIntervalMinutes: Int,
+    initialRingMode: ReminderMode = ReminderMode.NOTIFY,
 ) {
     val context = LocalContext.current
     val isEditing = reminderId != -1
@@ -110,6 +112,7 @@ internal fun IntervalReminderSettingScreen(
     var intervalText by rememberSaveable {
         mutableStateOf(initialIntervalMinutes.coerceAtLeast(1).toString())
     }
+    var ringMode by rememberSaveable { mutableStateOf(initialRingMode) }
     var error by remember { mutableStateOf<String?>(null) }
 
     var showStartDatePicker by remember { mutableStateOf(false) }
@@ -238,6 +241,33 @@ internal fun IntervalReminderSettingScreen(
             )
 
             Text(
+                text = "响铃方式",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = ringMode == ReminderMode.ALARM,
+                    onClick = { ringMode = ReminderMode.ALARM },
+                    label = { Text("闹铃模式") },
+                )
+                FilterChip(
+                    selected = ringMode == ReminderMode.NOTIFY,
+                    onClick = { ringMode = ReminderMode.NOTIFY },
+                    label = { Text("提醒模式") },
+                )
+            }
+            Text(
+                text = if (ringMode == ReminderMode.ALARM) {
+                    "循环响铃并弹出悬浮窗，需要点「停止」结束"
+                } else {
+                    "只滴滴响两声并发送一条静音通知，不需要回应"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Text(
                 text = "接下来 3 次",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -312,6 +342,7 @@ internal fun IntervalReminderSettingScreen(
                         intervalMinutes = minutes,
                         isEnabled = true,
                         ringtoneUri = existingRingtone,
+                        ringMode = ringMode,
                     )
 
                     AlmRepository.upsertReminder(context, reminder, isEditing)

@@ -910,6 +910,11 @@ object AlmRepository {
                     intervalMinutes = obj.optInt("intervalMinutes", 10),
                     isEnabled = obj.optBoolean("isEnabled", true),
                     ringtoneUri = obj.optString("ringtoneUri", null),
+                    // 旧数据没有该字段：保持原来的闹铃模式
+                    ringMode = when (obj.optString("ringMode", "")) {
+                        ReminderMode.NOTIFY.name -> ReminderMode.NOTIFY
+                        else -> ReminderMode.ALARM
+                    },
                 )
             }.sortedBy { it.id }
         } catch (e: Exception) {
@@ -931,6 +936,7 @@ object AlmRepository {
                 put("intervalMinutes", reminder.intervalMinutes)
                 put("isEnabled", reminder.isEnabled)
                 put("ringtoneUri", reminder.ringtoneUri)
+                put("ringMode", reminder.ringMode.name)
             })
         }
         context.getSharedPreferences(AlmContract.CRON_REMINDER_PREFS, Context.MODE_PRIVATE)
@@ -989,6 +995,8 @@ object AlmRepository {
             putExtra("reminder_id", reminder.id)
             putExtra("reminder_title", reminder.title)
             putExtra("ringtone_uri", reminder.ringtoneUri)
+            // 本次触发时刻：Receiver 用它判断是不是时间段提醒的最后一次
+            putExtra("trigger_time", next)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
