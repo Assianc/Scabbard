@@ -41,14 +41,22 @@ class AlarmFloatingService : Service() {
         viewTreeOwner.onCreate()
     }
 
+    companion object {
+        /** 定时提醒触发时带上的提醒内容；为空表示这次是普通闹钟。 */
+        const val EXTRA_REMINDER_TITLE = "extra_reminder_title"
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (floatingView == null) {
-            showFloatingWindow()
+            showFloatingWindow(
+                reminderTitle = intent?.getStringExtra(EXTRA_REMINDER_TITLE)
+                    ?.takeIf { it.isNotBlank() },
+            )
         }
         return START_STICKY
     }
 
-    private fun showFloatingWindow() {
+    private fun showFloatingWindow(reminderTitle: String? = null) {
         val contextThemeWrapper = ContextThemeWrapper(
             this,
             R.style.Theme_Alm
@@ -64,6 +72,7 @@ class AlarmFloatingService : Service() {
         ) {
             AlarmFloatingContent(
                 timeText = timeText,
+                subtitle = reminderTitle,
                 onStop = {
                     // 添加消失动画
                     animateClose {

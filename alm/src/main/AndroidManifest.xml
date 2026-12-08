@@ -22,6 +22,8 @@
                 <action android:name="com.assiance.alm.ALARM_TRIGGER" />
                 <action android:name="com.assiance.alm.ALARM_STOP" />
                 <action android:name="com.assiance.alm.ALARM_STATUS_CHANGED" />
+                <action android:name="com.assiance.alm.CRON_REMINDER" />
+                <action android:name="com.assiance.alm.INTERVAL_REMINDER" />
             </intent-filter>
         </receiver>
 

@@ -47,6 +47,43 @@ class AlarmReceiver : BroadcastReceiver() {
                 (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                     .cancel(AlmContract.NOTIFICATION_ID)
             }
+            AlmContract.CRON_REMINDER_ACTION,
+            AlmContract.INTERVAL_REMINDER_ACTION -> {
+                val reminderId = intent.getIntExtra("reminder_id", -1)
+                val reminderTitle = intent.getStringExtra("reminder_title").orEmpty()
+                val ringtoneUri = intent.getStringExtra("ringtone_uri")
+
+                // 与闹钟走同一套响铃 + 悬浮窗 + 通知，保证「冬去鸟鸣时」里的提醒体验一致。
+                playAlarm(context, ringtoneUri)
+                context.startService(
+                    Intent(context, AlarmFloatingService::class.java).apply {
+                        putExtra(AlarmFloatingService.EXTRA_REMINDER_TITLE, reminderTitle)
+                    },
+                )
+                AlmRepository.createCronReminderNotificationChannel(context)
+                AlmNotifications.showCronReminderTriggered(context, reminderTitle)
+
+                // AlarmManager 的 PendingIntent 触发后不会自动重复，必须重排下一次。
+                // 时间段提醒排到结束时间之后时 setReminder 返回 false，自动停用。
+                if (reminderId != -1) {
+                    val reminder = AlmRepository.loadReminders(context)
+                        .firstOrNull { it.id == reminderId }
+                    if (reminder != null && reminder.isEnabled) {
+                        if (!AlmRepository.setReminder(context, reminder)) {
+                            AlmRepository.upsertReminder(
+                                context,
+                                reminder.copy(isEnabled = false),
+                                isEditing = true,
+                            )
+                        }
+                    }
+                }
+
+                // 通知首页刷新列表：触发后「下次」已经变成新时间，界面上的旧值
+                // 如果不刷新会一直停在刚过去的那个时刻。
+                context.sendBroadcast(Intent(AlmContract.ALARM_STATUS_CHANGED_ACTION))
+            }
+
             AlmContract.ALARM_ACTION -> {
                 val ringtoneUri = intent.getStringExtra("ringtone_uri")
                 val isRepeating = intent.getBooleanExtra("is_repeating", true)

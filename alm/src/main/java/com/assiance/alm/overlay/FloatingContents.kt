@@ -35,6 +35,8 @@ import kotlinx.coroutines.launch
 internal fun AlarmFloatingContent(
     timeText: String,
     onStop: () -> Unit,
+    /** 定时提醒的内容；为空时就是普通闹钟，保持原有文案。 */
+    subtitle: String? = null,
 ) {
     Surface(
         modifier = Modifier
@@ -67,6 +69,16 @@ internal fun AlarmFloatingContent(
                 color = MaterialTheme.colorScheme.error,
             )
 
+            if (subtitle != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
 
             Button(
@@ -76,7 +88,7 @@ internal fun AlarmFloatingContent(
                     .height(56.dp),
             ) {
                 Text(
-                    text = "停止闹钟",
+                    text = if (subtitle != null) "停止提醒" else "停止闹钟",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }

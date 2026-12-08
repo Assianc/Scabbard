@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAlarm
 import androidx.compose.material.icons.filled.AddTask
+import androidx.compose.material.icons.filled.NotificationAdd
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -57,6 +58,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun DraggableAddFab(
     isAlarmTab: Boolean,
+    isReminderTab: Boolean = false,
     containerSize: IntSize,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -141,13 +143,18 @@ internal fun DraggableAddFab(
                 )
             },
     ) {
+        val icon = when {
+            isAlarmTab -> Icons.Filled.AddAlarm
+            isReminderTab -> Icons.Filled.NotificationAdd
+            else -> Icons.Filled.AddTask
+        }
         Crossfade(
-            targetState = isAlarmTab,
+            targetState = icon,
             animationSpec = tween(durationMillis = FAB_ICON_SWAP_DURATION_MS),
             label = "fabIcon",
-        ) { alarmTab ->
+        ) { imageVector ->
             Icon(
-                imageVector = if (alarmTab) Icons.Filled.AddAlarm else Icons.Filled.AddTask,
+                imageVector = imageVector,
                 contentDescription = null,
             )
         }

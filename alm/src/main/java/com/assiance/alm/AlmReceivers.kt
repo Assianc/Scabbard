@@ -32,6 +32,8 @@ internal object AlmReceivers {
             addAction(AlmContract.ALARM_ACTION)
             addAction(AlmContract.ALARM_STOP_ACTION)
             addAction(AlmContract.ALARM_STATUS_CHANGED_ACTION)
+            addAction(AlmContract.CRON_REMINDER_ACTION)
+            addAction(AlmContract.INTERVAL_REMINDER_ACTION)
         }
         val todoFilter = IntentFilter().apply {
             addAction(AlmContract.TODO_REMINDER_ACTION)
